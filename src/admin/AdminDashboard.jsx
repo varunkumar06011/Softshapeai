@@ -59,6 +59,11 @@ import AdminRouteGuard from './AdminRouteGuard';
 import SortableSidebar from './components/SortableSidebar';
 import LottieLoader from '../shared/components/LottieLoader';
 
+// Live updates: wait this long after a signal (lets a burst of bills land) and
+// keep at least this gap between refreshes (each refresh is ~6 report requests).
+const LIVE_SETTLE_MS = 600;
+const LIVE_MIN_GAP_MS = 5000;
+
 const AdminDashboard = ({ role: roleProp = 'admin', onLogout, basePath = '/admin/dashboard' }) => {
   const role = roleProp?.toLowerCase() || 'admin';
   const { shouldReduce } = useMotionConfig();
@@ -372,25 +377,56 @@ const AdminDashboard = ({ role: roleProp = 'admin', onLogout, basePath = '/admin
 
   // ── Real stats fetch ────────────────────────────────────────────────────
   useEffect(() => {
-    let cancelled = false;
+    const refresh = async () => { await loadStats(); };
+    refresh();
+    const interval = setInterval(refresh, 300000); // 5 minutes — fallback; live updates below
+    return () => clearInterval(interval);
+  }, [activeOutlet, loadStats]);
 
-    const loadStatsEffect = async () => {
-      await loadStats();
-      if (cancelled) return;
-    };
-
-    loadStatsEffect();
-    const interval = setInterval(loadStatsEffect, 300000); // 5 minutes — socket events handle real-time
-
-    const onOrderPaidRefresh = () => loadStatsEffect();
-    if (socket) socket.on('order:paid', onOrderPaidRefresh);
-
+  // ── Live updates ────────────────────────────────────────────────────────
+  // The server sends "sales:updated" the moment a bill, refund, walk-in sale or
+  // expense is saved at any outlet of the business (backend lib/salesSignal.ts),
+  // and "order:paid" after a settle. Either one refreshes the figures above and
+  // bumps liveTick, which makes the Dashboard cards and Transactions list refetch
+  // quietly. A burst becomes one refresh, at most one per LIVE_MIN_GAP_MS. A
+  // socket reconnect or coming back to the app refreshes too, in case an update
+  // was missed meanwhile.
+  const [liveTick, setLiveTick] = useState(0);
+  const loadStatsRef = useRef(loadStats);
+  useEffect(() => { loadStatsRef.current = loadStats; }, [loadStats]);
+  const liveRef = useRef({ timer: null, last: 0 });
+  const requestLiveRefresh = useCallback(() => {
+    const live = liveRef.current;
+    if (live.timer) return; // one is already on its way
+    const wait = Math.max(LIVE_SETTLE_MS, LIVE_MIN_GAP_MS - (Date.now() - live.last));
+    live.timer = setTimeout(() => {
+      live.timer = null;
+      live.last = Date.now();
+      loadStatsRef.current();
+      setLiveTick((t) => t + 1);
+    }, wait);
+  }, []);
+  useEffect(() => {
+    const live = liveRef.current;
+    return () => { clearTimeout(live.timer); live.timer = null; };
+  }, []);
+  useEffect(() => {
+    if (!socket) return undefined;
+    let wasConnected = socket.connected;
+    const onSalesChange = () => requestLiveRefresh();
+    const onConnect = () => { if (wasConnected) requestLiveRefresh(); wasConnected = true; };
+    const onVisible = () => { if (document.visibilityState === 'visible') requestLiveRefresh(); };
+    socket.on('sales:updated', onSalesChange);
+    socket.on('order:paid', onSalesChange);
+    socket.on('connect', onConnect);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
-      cancelled = true;
-      clearInterval(interval);
-      if (socket) socket.off('order:paid', onOrderPaidRefresh);
+      socket.off('sales:updated', onSalesChange);
+      socket.off('order:paid', onSalesChange);
+      socket.off('connect', onConnect);
+      document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [socket, activeOutlet, loadStats]);
+  }, [socket, requestLiveRefresh]);
 
   // Build visible routes from the single adminRoutes config — drives both
   // the sidebar nav buttons and the nested <Route> definitions.
@@ -417,12 +453,12 @@ const AdminDashboard = ({ role: roleProp = 'admin', onLogout, basePath = '/admin
   const routeCtx = useMemo(() => ({
     revenue, totalSales, netSales, totalDiscount, ordersCount, activityLog, statsLoading,
     activeOutlet, loadStats, dashboardScope, selectedDate, setSelectedDate, role,
-    accessibleOutlets,
+    accessibleOutlets, liveTick,
     onAddDish: () => setDishModalOpen(true),
     goToSection,
     mUpload, setMUpload, mUploadRef, mGenerated, setMGenerated, mPosted, setMPosted,
   }), [revenue, totalSales, netSales, totalDiscount, ordersCount, activityLog, statsLoading, activeOutlet, loadStats,
-       goToSection, mUpload, mGenerated, mPosted, dashboardScope, selectedDate, setSelectedDate, role, accessibleOutlets]);
+       goToSection, mUpload, mGenerated, mPosted, dashboardScope, selectedDate, setSelectedDate, role, accessibleOutlets, liveTick]);
 
   const handleQuickSwitch = async (outletId) => {
     setShowOutletSwitcher(false);
