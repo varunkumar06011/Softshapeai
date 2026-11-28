@@ -550,7 +550,7 @@ function staggeredInterval(fn, periodMs, delayMs) {
   };
 }
 
-export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, netSales, totalDiscount, ordersCount, activityLog, dashboardScope, selectedDate, onDateChange, accessibleOutlets, goToSection }) {
+export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, netSales, totalDiscount, ordersCount, activityLog, dashboardScope, selectedDate, onDateChange, accessibleOutlets, goToSection, liveTick = 0 }) {
   const { restaurant } = useAuth();
   const activeDate = selectedDate || getKolkataDateString();
   const outletId = useMemo(() => dashboardScope === 'all' ? 'all' : restaurant?.id, [dashboardScope, restaurant?.id]);
@@ -575,6 +575,10 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
   const [netCashHistoryLoading, setNetCashHistoryLoading] = useState(true);
   const [specialsByStaff, setSpecialsByStaff] = useState([]);
   const [specialsByStaffLoading, setSpecialsByStaffLoading] = useState(true);
+  // Each card's loader, so a live refresh (liveTick) can rerun them quietly.
+  const liveLoadersRef = useRef({});
+  // The net-cash chart shows its loader only until it has drawn once per outlet.
+  const netCashShownRef = useRef(false);
 
   // Clear all stale data immediately on outletId change to prevent
   // brief cross-outlet data contamination during outlet switching.
@@ -595,6 +599,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     setOfflineTotalsLoading(true);
     setNetCashHistory(null);
     setNetCashHistoryLoading(true);
+    netCashShownRef.current = false;
     setSpecialsByStaff([]);
     setSpecialsByStaffLoading(true);
   }, [outletId]);
@@ -631,9 +636,9 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
   // Daily sales (14 days ending today)
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+    const load = async (silent = false) => {
       try {
-        setDailyLoading(true);
+        if (!silent) setDailyLoading(true);
         const start = shiftDate(activeDate, -13);
         const res = await fetch(`${API_BASE}/api/reports/daily-sales?startDate=${start}&endDate=${activeDate}&outletId=${outletId}`, {
           headers: { ...getAuthHeaders() },
@@ -649,6 +654,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     };
     if (!outletId) return;
     load();
+    liveLoadersRef.current.daily = load;
     const stopPolling = staggeredInterval(load, 120000, 0);
     return () => { cancelled = true; stopPolling(); };
   }, [outletId, activeDate, shiftDate]);
@@ -656,9 +662,9 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
   // Payment methods (today)
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+    const load = async (silent = false) => {
       try {
-        setPaymentLoading(true);
+        if (!silent) setPaymentLoading(true);
         const res = await fetch(`${API_BASE}/api/reports/payment-methods?startDate=${activeDate}&endDate=${activeDate}&outletId=${outletId}`, {
           headers: { ...getAuthHeaders() },
         });
@@ -673,6 +679,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     };
     if (!outletId) return;
     load();
+    liveLoadersRef.current.payment = load;
     const stopPolling = staggeredInterval(load, 120000, 10000);
     return () => { cancelled = true; stopPolling(); };
   }, [outletId, activeDate]);
@@ -688,9 +695,9 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
 
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+    const load = async (silent = false) => {
       try {
-        setSpecialsLoading(true);
+        if (!silent) setSpecialsLoading(true);
         const [today, lastWeek] = await Promise.all([
           loadSpecials(activeDate),
           loadSpecials(shiftDate(activeDate, -7)),
@@ -704,6 +711,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     };
     if (!outletId) return;
     load();
+    liveLoadersRef.current.specials = load;
     const stopPolling = staggeredInterval(load, 120000, 20000);
     return () => { cancelled = true; stopPolling(); };
   }, [loadSpecials, activeDate, shiftDate]);
@@ -719,9 +727,9 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
 
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+    const load = async (silent = false) => {
       try {
-        setSpecialsByStaffLoading(true);
+        if (!silent) setSpecialsByStaffLoading(true);
         const data = await loadSpecialsByStaff(activeDate);
         if (!cancelled) setSpecialsByStaff(data?.staff || []);
       } catch (err) {
@@ -732,6 +740,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     };
     if (!outletId) return;
     load();
+    liveLoadersRef.current.specialsByStaff = load;
     const stopPolling = staggeredInterval(load, 120000, 30000);
     return () => { cancelled = true; stopPolling(); };
   }, [loadSpecialsByStaff, activeDate]);
@@ -750,9 +759,9 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
 
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+    const load = async (silent = false) => {
       try {
-        setExpenditureLoading(true);
+        if (!silent) setExpenditureLoading(true);
         const [today, lastWeek] = await Promise.all([
           loadExpenditure(activeDate),
           loadExpenditure(shiftDate(activeDate, -7)),
@@ -769,6 +778,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     };
     if (!outletId) return;
     load();
+    liveLoadersRef.current.expenditure = load;
     const stopPolling = staggeredInterval(load, 120000, 40000);
     return () => { cancelled = true; stopPolling(); };
   }, [loadExpenditure, activeDate, shiftDate]);
@@ -799,9 +809,9 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
 
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+    const load = async (silent = false) => {
       try {
-        setItemwiseLoading(true);
+        if (!silent) setItemwiseLoading(true);
         const [today, lastWeek, offline] = await Promise.all([
           loadItemwise(activeDate),
           loadItemwise(shiftDate(activeDate, -7)),
@@ -819,6 +829,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     };
     if (!outletId) return;
     load();
+    liveLoadersRef.current.itemwise = load;
     const stopPolling = staggeredInterval(load, 120000, 50000);
     return () => { cancelled = true; stopPolling(); };
   }, [loadItemwise, loadOfflineTotals, activeDate, shiftDate]);
@@ -849,7 +860,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     let cancelled = false;
     const load = async () => {
       try {
-        setNetCashHistoryLoading(true);
+        if (!netCashShownRef.current) setNetCashHistoryLoading(true);
         const dates = Array.from({ length: 7 }, (_, i) => shiftDate(activeDate, -6 + i));
         const byDayMap = new Map((dailyData?.byDay || []).map(d => [d.date, d]));
         const expResults = await Promise.all(dates.map(date => loadExpenditure(date)));
@@ -858,7 +869,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
           const exp = expResults[i]?.totalAmount || 0;
           return { date, day: weekdayShort(date), revenue: day.revenue, netCash: Math.max(0, day.revenue - exp) };
         });
-        if (!cancelled) setNetCashHistory(history);
+        if (!cancelled) { setNetCashHistory(history); netCashShownRef.current = true; }
       } catch (err) {
         console.warn('[Dashboard] net cash history failed:', err.message);
       } finally {
@@ -867,6 +878,13 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
     };
     if (dailyData) load();
   }, [dailyData, activeDate, shiftDate, loadExpenditure, weekdayShort]);
+
+  // Live refresh: AdminDashboard bumps liveTick when a bill, refund or expense
+  // is saved. Rerun every card's loader quietly: the figures stay on screen.
+  useEffect(() => {
+    if (!liveTick) return;
+    Object.values(liveLoadersRef.current).forEach((load) => { load(true); });
+  }, [liveTick]);
 
   // Computed data
   const byDayMap = useMemo(() => new Map((dailyData?.byDay || []).map(d => [d.date, d])), [dailyData]);
@@ -1482,6 +1500,7 @@ export const Dashboard = React.memo(function Dashboard({ revenue, totalSales, ne
   );
 }, (prevProps, nextProps) => {
   return prevProps.dashboardScope === nextProps.dashboardScope &&
+         prevProps.liveTick === nextProps.liveTick && // live refresh (bill saved)
          prevProps.selectedDate === nextProps.selectedDate &&
          prevProps.onDateChange === nextProps.onDateChange &&
          prevProps.accessibleOutlets === nextProps.accessibleOutlets &&

@@ -12,7 +12,7 @@
 // Used in the admin Billing tab to review and manage past transactions.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { History, Check, X, RefreshCw, RotateCcw, Eye, DatabaseBackup } from 'lucide-react';
 import { fetchTransactions, deleteTransaction, confirmPayment } from '../services/orderApi';
 import { apiFetch, API_BASE, getAuthHeaders } from '../services/apiConfig';
@@ -51,7 +51,7 @@ function formatTxnTableLabel(tableNumber, sectionTag) {
   return `T${tableNumber}`;
 }
 
-export default function AdminTransactions({ onStatsRefresh }) {
+export default function AdminTransactions({ onStatsRefresh, liveTick = 0 }) {
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(false);
   const [txnDateFilter, setTxnDateFilter] = useState('today');
@@ -124,9 +124,15 @@ export default function AdminTransactions({ onStatsRefresh }) {
     return pills;
   }, [fetchedSections]);
 
-  const loadTransactions = useCallback(async (filter = 'today', customDate = '') => {
-    setLoading(true);
-    setTransactions([]);
+  // Every load gets a number and only the newest may show its result, so a slow
+  // earlier load (or a live refresh) never overwrites a newer filter's list.
+  const loadSeqRef = useRef(0);
+  const loadTransactions = useCallback(async (filter = 'today', customDate = '', { silent = false } = {}) => {
+    const seq = ++loadSeqRef.current;
+    if (!silent) {
+      setLoading(true);
+      setTransactions([]);
+    }
     try {
       let dateParam = null;
       let monthParam = null;
@@ -146,8 +152,10 @@ export default function AdminTransactions({ onStatsRefresh }) {
       }
 
       const outletId = txnOutletFilter === 'all' ? 'all' : null;
+      const request = fetchTransactions(getCurrentRestaurantId(), limitParam, dateParam, monthParam, outletId);
       const allResults = await Promise.all([
-        fetchTransactions(getCurrentRestaurantId(), limitParam, dateParam, monthParam, outletId).catch(() => []),
+        // A quiet (live) refresh keeps the current list if the fetch fails.
+        silent ? request : request.catch(() => []),
       ]);
 
       const allTxns = allResults.flatMap((txns, idx) => {
@@ -192,17 +200,31 @@ export default function AdminTransactions({ onStatsRefresh }) {
         restaurantId: txn.restaurantId,
       }));
 
-      setTransactions(mapped);
+      if (seq === loadSeqRef.current) setTransactions(mapped);
     } catch (err) {
       console.warn('[AdminTransactions] fetch failed:', err.message);
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [txnOutletFilter]);
 
   React.useEffect(() => {
     loadTransactions(txnDateFilter, txnCustomDate);
   }, [loadTransactions, txnDateFilter, txnCustomDate]);
+
+  // Live refresh: AdminDashboard bumps liveTick when a bill is saved. Reload
+  // quietly when the list includes today; the current list stays on screen.
+  const liveViewRef = useRef(null);
+  useEffect(() => {
+    liveViewRef.current = { filter: txnDateFilter, date: txnCustomDate, load: loadTransactions };
+  }, [txnDateFilter, txnCustomDate, loadTransactions]);
+  useEffect(() => {
+    const view = liveViewRef.current;
+    if (!liveTick || !view) return;
+    const showsToday = view.filter === 'today' || view.filter === 'month' || view.filter === 'all'
+      || (view.filter === 'custom' && view.date === getKolkataDateString());
+    if (showsToday) view.load(view.filter, view.date, { silent: true });
+  }, [liveTick]);
 
   const handleDelete = async (txn) => {
     setPasswordError('');

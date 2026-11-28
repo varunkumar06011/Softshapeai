@@ -1820,26 +1820,40 @@ function GSTReport({ dateFilter, outletId, onDownloadRef }) {
   );
 }
 
-function XReportAdminView({ dateFilter, outletId, onDownloadRef }) {
+function XReportAdminView({ dateFilter, outletId, onDownloadRef, liveTick = 0 }) {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const loadRef = useRef(null);
 
   useEffect(() => {
-    const fetchReports = async () => {
-      setLoading(true);
-      setError(null);
+    let cancelled = false;
+    // silent: a live refresh (liveTick) keeps the table on screen, no loader,
+    // and keeps the current rows if the fetch fails.
+    const fetchReports = async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const data = await apiFetch(`/api/xreports?startDate=${dateFilter.startDate}&endDate=${dateFilter.endDate}&outletId=${outletId}`);
-        setReports(Array.isArray(data) ? data : []);
+        if (!cancelled) setReports(Array.isArray(data) ? data : []);
       } catch (e) {
-        setError(e.message || 'Failed to load X Reports');
+        if (!cancelled && !silent) setError(e.message || 'Failed to load X Reports');
       } finally {
-        setLoading(false);
+        if (!cancelled && !silent) setLoading(false);
       }
     };
     fetchReports();
+    loadRef.current = fetchReports;
+    return () => { cancelled = true; };
   }, [dateFilter, outletId]);
+
+  // Live refresh: AdminDashboard bumps liveTick when a bill, expense or X report
+  // is saved at an outlet, so a newly saved X report shows up without reopening.
+  useEffect(() => {
+    if (liveTick) loadRef.current?.(true);
+  }, [liveTick]);
 
   const headers = [
     ...(outletId === 'all' ? [{ key: 'outletName', label: 'Outlet' }] : []),
@@ -1942,7 +1956,7 @@ function XReportAdminView({ dateFilter, outletId, onDownloadRef }) {
   );
 }
 
-export default function AdminReports() {
+export default function AdminReports({ liveTick = 0 } = {}) {
   const [activeReport, setActiveReport] = useState(DEFAULT_REPORT);
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState({ type: 'this-week', ...getDateRange('this-week') });
@@ -2131,7 +2145,7 @@ export default function AdminReports() {
             {activeReport === 'categorywise-sales' && <CategorywiseSalesReport dateFilter={dateFilter} outletId={outletId} onDownloadRef={downloadRef} />}
             {activeReport === 'payment-methods' && <PaymentMethodsReport dateFilter={dateFilter} outletId={outletId} onDownloadRef={downloadRef} />}
             {activeReport === 'operations-dashboard' && <OperationsDashboard dateFilter={dateFilter} outletId={outletId} onDownloadRef={downloadRef} />}
-            {activeReport === 'xreport-view' && <XReportAdminView dateFilter={dateFilter} outletId={outletId} onDownloadRef={downloadRef} />}
+            {activeReport === 'xreport-view' && <XReportAdminView dateFilter={dateFilter} outletId={outletId} onDownloadRef={downloadRef} liveTick={liveTick} />}
             {activeReport === 'discount-report' && <DiscountReport dateFilter={dateFilter} outletId={outletId} onDownloadRef={downloadRef} />}
             {activeReport === 'gst-report' && <GSTReport dateFilter={dateFilter} outletId={outletId} onDownloadRef={downloadRef} />}
             {activeReport === 'delivery-platforms' && <DeliveryPlatformsReport dateFilter={dateFilter} outletId={outletId} onDownloadRef={downloadRef} />}
