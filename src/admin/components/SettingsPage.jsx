@@ -14,6 +14,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import AppsSection from '../settings/AppsSection';
+import GoogleReviewSection from '../settings/GoogleReviewSection';
 import { apiFetch, API_BASE, getAuthHeaders } from '../../services/apiConfig';
 import ManageSpacePanel from '../ManageSpacePanel';
 import MenuUpload from '../../onboarding/MenuUpload';
@@ -41,6 +42,7 @@ import {
   Briefcase,
   Trash2,
   Mail,
+  Star,
 } from 'lucide-react';
 import { adminRoutes } from '../adminRoutes';
 import { safeGetJSON } from '../../utils/safeParseJSON';
@@ -178,6 +180,8 @@ function SettingsPage({ onNavigate }) {
 
   // "Approved by" names for expenditures / vouchers — stored in enabledModules.expenditureApprovers
   const [approvers, setApprovers] = useState([]);
+  // Google review QR page — stored in enabledModules.googleReview ({ url, enabled })
+  const [googleReview, setGoogleReview] = useState({ url: '', enabled: false });
   const [newApprover, setNewApprover] = useState('');
 
   // Venue list for menu import targeting
@@ -266,6 +270,10 @@ function SettingsPage({ onNavigate }) {
             ? r.enabledModules.expenditureApprovers
             : LEGACY_DEFAULT_APPROVERS
         );
+        setGoogleReview({
+          url: r.enabledModules?.googleReview?.url || '',
+          enabled: Boolean(r.enabledModules?.googleReview?.enabled),
+        });
 
         // Check if delete password is set
         try {
@@ -943,6 +951,26 @@ function SettingsPage({ onNavigate }) {
               saved={savedSection === 'approvers'}
               error={sectionErrorName === 'approvers' ? sectionError : null}
               onSave={() => handleSave('approvers', approvers, { expenditureApprovers: approvers })}
+            />
+          </SectionCard>
+
+          {/* Google review QR page for customers */}
+          <SectionCard title="Google Reviews" icon={Star}>
+            <GoogleReviewSection
+              value={googleReview}
+              onChange={setGoogleReview}
+              saved={restaurant?.enabledModules?.googleReview ?? profileData?.enabledModules?.googleReview}
+              slug={profileData?.slug || restaurant?.slug}
+              outletName={profileData?.name || restaurant?.name}
+              inputClass={inputClass}
+            />
+            <SaveButton
+              saving={savingSection === 'googleReview'}
+              saved={savedSection === 'googleReview'}
+              error={sectionErrorName === 'googleReview' ? sectionError : null}
+              onSave={() => handleSave('googleReview', googleReview, {
+                googleReview: { url: googleReview.url.trim(), enabled: googleReview.enabled },
+              })}
             />
           </SectionCard>
 

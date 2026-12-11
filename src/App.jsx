@@ -47,6 +47,7 @@ import TermsPage from "./pages/TermsPage";
 import SupportPage from "./pages/SupportPage";
 const StoreStockPortal = lazy(() => import("./store-stock/StoreStockPortal")); // standalone /store portal
 const T1Portal = lazy(() => import("./t1-portal/T1Portal")); // standalone /t1 portal (Head Accountant daily report)
+const GoogleReviewPage = lazy(() => import("./review/GoogleReviewPage")); // public /review/:slug (Google review QR)
 // Landing page is code-split: it carries GSAP, Lenis and three.js, which no portal needs.
 const PortalSelection = lazy(() => import("./shared/components/PortalSelection"));
 const TableQRCodes = lazy(() => import("./admin/TableQRCodes"));
@@ -342,6 +343,7 @@ function AnimatedRoutes() {
         <Route path="/print-station" element={<ErrorBoundary><AnimatedPage><PrintStation /></AnimatedPage></ErrorBoundary>} />
         <Route path="/user-menu/:slug/:tableId/:sig" element={<UserMenuApp />} />
         <Route path="/user-menu/:slug" element={<UserMenuApp />} />
+        <Route path="/review/:slug" element={<ErrorBoundary><Suspense fallback={<div className="h-screen"><LottieLoader /></div>}><GoogleReviewPage /></Suspense></ErrorBoundary>} />
         <Route path="/user-menu/:slug/:tableId" element={<UserMenuApp />} />
         <Route path="/user-menu/rep/:slug/:entityId/:sig" element={<RepresentativeMenuLanding />} />
         <Route path="*" element={<AnimatedPage><CatchAllRoute /></AnimatedPage>} />
