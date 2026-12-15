@@ -48,7 +48,8 @@ export function emptyReport() {
     online,
     google: { ongole: {}, kandukur: {} },
     food: { withCommission: '', afterCommission: '', consumption: '', narration: '' },
-    fin: { expenses: '' },
+    // Opening amount is typed in; Total Amount and Total Expenses are worked out (see compute).
+    fin: { opening: '' },
     checks: {},
     sign: { headAccountant: '', manager: '', verifiedBy: '' },
   };
@@ -84,9 +85,11 @@ export function compute(r) {
     const c = r.offline[k] || {};
     const row = { orders: n(c.orders), gross: n(c.gross), discount: n(c.discount) };
     row.net = row.gross - row.discount;
+    row.aov = row.orders ? row.net / row.orders : null; // average order value = net ÷ orders
     offline[k] = row;
     tot.orders += row.orders; tot.gross += row.gross; tot.discount += row.discount; tot.net += row.net;
   }
+  tot.aov = tot.orders ? tot.net / tot.orders : null;
 
   const p = r.pay;
   const collA = n(p.cash) + n(p.card) + n(p.upi) + n(p.other);
@@ -108,6 +111,11 @@ export function compute(r) {
   }
 
   const businessNet = tot.net + online.swiggy.payout + online.zomato.payout;
+  // Daily financial summary: Total Amount = Business Net Sales + Opening Amount,
+  // Total Expenses = Total Amount − Total Collections.
+  const opening = n(r.fin.opening);
+  const totalAmount = businessNet + opening;
+  const expenses = totalAmount - collA;
   return {
     offline,
     offlineTotal: tot,
@@ -120,16 +128,25 @@ export function compute(r) {
       swiggy: online.swiggy.payout,
       zomato: online.zomato.payout,
       businessNet,
+      opening,
+      totalAmount,
       collections: collA,
-      expenses: n(r.fin.expenses),
+      expenses,
       pending: online.swiggy.pending + online.zomato.pending,
       shortage,
     },
+    // Top tiles. Gross − Commissions/Discounts = Net (platform deductions are
+    // commission + refunds, i.e. gross − payout). Balance = Net − Collections.
     kpi: {
+      gross: tot.gross + online.swiggy.gross + online.zomato.gross,
+      deductions: tot.discount + (online.swiggy.gross - online.swiggy.payout) + (online.zomato.gross - online.zomato.payout),
       sales: businessNet,
       orders: tot.orders + online.swiggy.orders + online.zomato.orders,
+      cash: n(p.cash),
+      card: n(p.card),
       collections: collA,
       online: online.swiggy.gross + online.zomato.gross,
+      balance: businessNet - collA,
     },
   };
 }
@@ -137,6 +154,21 @@ export function compute(r) {
 // Small summary saved with the report, shown in the date-wise list.
 export function totalsFor(c) {
   return { sales: c.kpi.sales, orders: c.kpi.orders, collections: c.kpi.collections, online: c.kpi.online, shortage: c.shortage };
+}
+
+// The top tiles, in order (screen and Image/PDF). money: false = a count, not ₹.
+export function kpiTiles(c) {
+  return [
+    ['Gross Business', c.kpi.gross],
+    ['Commissions / Discounts', c.kpi.deductions],
+    ['Total Net Value', c.kpi.sales],
+    ['Total Orders', c.kpi.orders, false],
+    ['Cash', c.kpi.cash],
+    ['Card', c.kpi.card],
+    ['Total Collections', c.kpi.collections],
+    ['Online Sales (Swiggy + Zomato)', c.kpi.online],
+    ['Balance', c.kpi.balance],
+  ];
 }
 
 // Fill the "same day last week" rows from last week's saved report, but only where still empty.

@@ -2,7 +2,7 @@
 // paper form, filled with the saved values. It is captured to PNG / PDF.
 // Inline styles with hex colours only (html2canvas cannot read Tailwind v4's oklch colours).
 import { forwardRef } from 'react';
-import { OFFLINE_CHANNELS, PAYMENT_MODES, PLATFORMS, GOOGLE_ROWS, CHECKS, BRANCHES, money, pctText, fmtDate, dayName, compute } from './t1Schema';
+import { OFFLINE_CHANNELS, PAYMENT_MODES, PLATFORMS, GOOGLE_ROWS, CHECKS, BRANCHES, money, pctText, fmtDate, dayName, compute, kpiTiles } from './t1Schema';
 
 const RED = '#E31E25', PINK = '#FBE3E6', LINE = '#E7B9BF', INK = '#1F1F1F';
 const box = { border: `1.5px solid ${LINE}`, borderRadius: 10, overflow: 'hidden', background: '#FFFFFF' };
@@ -64,11 +64,11 @@ const T1ReportSheet = forwardRef(function T1ReportSheet({ report, date, branch }
         </div>
 
         {/* KPI strip */}
-        <div style={{ ...box, background: PINK, display: 'flex', marginTop: 12, padding: '14px 10px' }}>
-          {[['Total Business Sales', `₹ ${money(c.kpi.sales)}`], ['Total Orders / Bills', String(c.kpi.orders || '')], ['Total Collections', `₹ ${money(c.kpi.collections)}`], ['Online Sales (Swiggy + Zomato)', `₹ ${money(c.kpi.online)}`]].map(([k, val], i) => (
-            <div key={k} style={{ flex: 1, padding: '0 20px', borderLeft: i ? `1.5px solid ${LINE}` : 'none' }}>
-              <div style={{ fontSize: 16, fontWeight: 800 }}>{k}</div>
-              <div style={{ fontSize: 22, fontWeight: 900, color: RED, marginTop: 6, borderBottom: `1.5px solid ${INK}`, paddingBottom: 2 }}>{val}</div>
+        <div style={{ ...box, background: PINK, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', marginTop: 12, padding: 0 }}>
+          {kpiTiles(c).map(([k, val, isMoney = true], i) => (
+            <div key={k} style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, padding: '9px 22px 13px', borderLeft: i % 3 ? `1.5px solid ${LINE}` : 'none', borderTop: i >= 3 ? `1px solid ${LINE}` : 'none' }}>
+              <span style={{ fontSize: 16, fontWeight: 800 }}>{k}</span>
+              <span style={{ fontSize: 21, fontWeight: 900, color: RED, whiteSpace: 'nowrap' }}>{isMoney ? `₹ ${money(val)}` : String(val || '')}</span>
             </div>
           ))}
         </div>
@@ -78,15 +78,15 @@ const T1ReportSheet = forwardRef(function T1ReportSheet({ report, date, branch }
           <div style={{ flex: 1.42 }}>
             <Title>OFFLINE SALES – CHANNEL WISE BREAKDOWN</Title>
             <Table>
-              <tr><td style={{ ...th, width: '35%' }}>Revenue Channel</td><td style={thNum}>Orders / Bills</td><td style={thNum}>Gross Sales (₹)</td><td style={thNum}>Discounts (₹)</td><td style={thNum}>Net Sales (₹)</td></tr>
+              <tr><td style={{ ...th, width: '30%' }}>Revenue Channel</td><td style={thNum}>Orders / Bills</td><td style={thNum}>Gross Sales (₹)</td><td style={thNum}>Discounts (₹)</td><td style={thNum}>Net Sales (₹)</td><td style={thNum}>Avg Order Value (₹)</td></tr>
               {OFFLINE_CHANNELS.map(([k, label]) => {
                 const raw = r.offline[k] || {};
                 const any = raw.orders !== '' || raw.gross !== '' || raw.discount !== '';
                 return (
-                  <tr key={k}><td style={td}>{label}</td><td style={tdNum}>{v(raw.orders)}</td><td style={tdNum}>{m(raw.gross)}</td><td style={tdNum}>{m(raw.discount)}</td><td style={tdNum}>{any ? money(c.offline[k].net) : ''}</td></tr>
+                  <tr key={k}><td style={td}>{label}</td><td style={tdNum}>{v(raw.orders)}</td><td style={tdNum}>{m(raw.gross)}</td><td style={tdNum}>{m(raw.discount)}</td><td style={tdNum}>{any ? money(c.offline[k].net) : ''}</td><td style={tdNum}>{money(c.offline[k].aov)}</td></tr>
                 );
               })}
-              <tr style={strong}><td style={{ ...td, fontWeight: 900, fontSize: 15, whiteSpace: 'nowrap' }}>TOTAL OFFLINE SALES</td><td style={{ ...tdNum, fontWeight: 900 }}>{c.offlineTotal.orders || ''}</td><td style={{ ...tdNum, fontWeight: 900 }}>{money(c.offlineTotal.gross)}</td><td style={{ ...tdNum, fontWeight: 900 }}>{money(c.offlineTotal.discount)}</td><td style={{ ...tdNum, fontWeight: 900 }}>{money(c.offlineTotal.net)}</td></tr>
+              <tr style={strong}><td style={{ ...td, fontWeight: 900, fontSize: 15, whiteSpace: 'nowrap' }}>TOTAL OFFLINE SALES</td><td style={{ ...tdNum, fontWeight: 900 }}>{c.offlineTotal.orders || ''}</td><td style={{ ...tdNum, fontWeight: 900 }}>{money(c.offlineTotal.gross)}</td><td style={{ ...tdNum, fontWeight: 900 }}>{money(c.offlineTotal.discount)}</td><td style={{ ...tdNum, fontWeight: 900 }}>{money(c.offlineTotal.net)}</td><td style={{ ...tdNum, fontWeight: 900 }}>{money(c.offlineTotal.aov)}</td></tr>
             </Table>
           </div>
           <div style={{ flex: 1 }}>
@@ -159,8 +159,10 @@ const T1ReportSheet = forwardRef(function T1ReportSheet({ report, date, branch }
                 ['Swiggy Net Payout', c.fin.swiggy],
                 ['Zomato Net Payout', c.fin.zomato],
                 ['Total Business Net Sales', c.fin.businessNet, true],
+                ['Opening Amount', r.fin.opening === '' || r.fin.opening == null ? null : c.fin.opening],
+                ['Total Amount', c.fin.totalAmount, true],
                 ['Total Collections (Cash + Card + UPI)', c.fin.collections],
-                ['Total Expenses', c.fin.expenses],
+                ['Total Expenses', c.fin.expenses, true],
                 ['Pending Settlements (Swiggy + Zomato)', c.fin.pending],
                 ['Cash Shortage / Excess', r.pay.expected === '' ? null : c.fin.shortage, true],
               ].map(([label, val, s]) => (

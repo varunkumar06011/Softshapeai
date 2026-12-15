@@ -12,7 +12,7 @@ import { CalendarDays, Check, CloudOff, FileDown, History, ImageDown, Loader2, E
 import { t1Api } from './t1Api';
 import {
   BRANCHES, OFFLINE_CHANNELS, PAYMENT_MODES, PLATFORMS, GOOGLE_ROWS, CHECKS,
-  emptyReport, normalize, compute, totalsFor, applyLastWeek, money, pctText, istToday, dayName, fmtDate, addDays,
+  emptyReport, normalize, compute, totalsFor, kpiTiles, applyLastWeek, money, pctText, istToday, dayName, fmtDate, addDays,
 } from './t1Schema';
 import T1ReportSheet from './T1ReportSheet';
 import { exportImage, exportPdf, fileBase } from './t1Export';
@@ -324,14 +324,15 @@ export default function T1Workspace({ code, session, onSessionExpired, headerRig
         ) : (
           <>
             {/* KPIs */}
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[['Total Business Sales', `₹ ${money(c.kpi.sales)}`], ['Total Orders / Bills', c.kpi.orders], ['Total Collections', `₹ ${money(c.kpi.collections)}`], ['Online Sales (Swiggy + Zomato)', `₹ ${money(c.kpi.online)}`]].map(([k, v]) => (
-                <div key={k} className="rounded-3xl border border-[#F5C6CC] bg-[#FBE3E6]/50 p-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {kpiTiles(c).map(([k, v, isMoney = true], i, all) => (
+                <div key={k} className={`rounded-3xl border border-[#F5C6CC] bg-[#FBE3E6]/50 p-4 ${i === all.length - 1 ? 'col-span-2 sm:col-span-1' : ''}`}>
                   <p className="text-[10px] font-black uppercase tracking-wider text-gray-500">{k}</p>
-                  <p className="mt-1 font-mono text-xl font-bold text-[#B71C1C]">{v}</p>
+                  <p className="mt-1 font-mono text-xl font-bold text-[#B71C1C]">{isMoney ? `₹ ${money(v)}` : v}</p>
                 </div>
               ))}
             </div>
+            <p className="-mt-1 px-2 text-[11px] font-semibold text-gray-400">Commissions / Discounts = offline discounts + Swiggy &amp; Zomato commission and refunds. Balance = Total Net Value − Total Collections.</p>
 
             <section className="rounded-3xl border border-gray-100 bg-white p-4">
               <label className="block max-w-sm">
@@ -340,10 +341,10 @@ export default function T1Workspace({ code, session, onSessionExpired, headerRig
               </label>
             </section>
 
-            <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-              <Card title="Offline sales – channel wise" hint="Net = Gross − Discount">
+            <div className="grid gap-4 xl:grid-cols-[1.6fr_1fr]">
+              <Card title="Offline sales – channel wise" hint="Net = Gross − Discount · Avg = Net ÷ Orders">
                 <table className="w-full">
-                  <thead><tr><TH left>Channel</TH><TH>Orders</TH><TH>Gross ₹</TH><TH>Discount ₹</TH><TH>Net ₹</TH></tr></thead>
+                  <thead><tr><TH left>Channel</TH><TH>Orders</TH><TH>Gross ₹</TH><TH>Discount ₹</TH><TH>Net ₹</TH><TH>Avg Order Value ₹</TH></tr></thead>
                   <tbody>
                     {OFFLINE_CHANNELS.map(([k, label]) => (
                       <tr key={k}>
@@ -352,11 +353,12 @@ export default function T1Workspace({ code, session, onSessionExpired, headerRig
                         <C><Num value={report.offline[k].gross} onChange={(v) => set(['offline', k, 'gross'], v)} /></C>
                         <C><Num value={report.offline[k].discount} onChange={(v) => set(['offline', k, 'discount'], v)} /></C>
                         <C><Calc>{money(c.offline[k].net)}</Calc></C>
+                        <C><Calc>{money(c.offline[k].aov)}</Calc></C>
                       </tr>
                     ))}
                     <tr>
                       <RowLabel strong>TOTAL OFFLINE</RowLabel>
-                      <C><Calc>{c.offlineTotal.orders}</Calc></C><C><Calc>{money(c.offlineTotal.gross)}</Calc></C><C><Calc>{money(c.offlineTotal.discount)}</Calc></C><C><Calc>{money(c.offlineTotal.net)}</Calc></C>
+                      <C><Calc>{c.offlineTotal.orders}</Calc></C><C><Calc>{money(c.offlineTotal.gross)}</Calc></C><C><Calc>{money(c.offlineTotal.discount)}</Calc></C><C><Calc>{money(c.offlineTotal.net)}</Calc></C><C><Calc>{money(c.offlineTotal.aov)}</Calc></C>
                     </tr>
                   </tbody>
                 </table>
@@ -455,12 +457,15 @@ export default function T1Workspace({ code, session, onSessionExpired, headerRig
                     <tr><RowLabel>Swiggy Net Payout</RowLabel><C><Calc>{money(c.fin.swiggy)}</Calc></C></tr>
                     <tr><RowLabel>Zomato Net Payout</RowLabel><C><Calc>{money(c.fin.zomato)}</Calc></C></tr>
                     <tr><RowLabel strong>Total Business Net Sales</RowLabel><C><Calc>{money(c.fin.businessNet)}</Calc></C></tr>
+                    <tr><RowLabel>Opening Amount</RowLabel><C><Num value={report.fin.opening} onChange={(v) => set(['fin', 'opening'], v)} /></C></tr>
+                    <tr><RowLabel strong>Total Amount</RowLabel><C><Calc>{money(c.fin.totalAmount)}</Calc></C></tr>
                     <tr><RowLabel>Total Collections (Cash + Card + UPI)</RowLabel><C><Calc>{money(c.fin.collections)}</Calc></C></tr>
-                    <tr><RowLabel>Total Expenses</RowLabel><C><Num value={report.fin.expenses} onChange={(v) => set(['fin', 'expenses'], v)} /></C></tr>
+                    <tr><RowLabel strong>Total Expenses</RowLabel><C><Calc tone={c.fin.expenses < 0 ? 'red' : undefined}>{money(c.fin.expenses)}</Calc></C></tr>
                     <tr><RowLabel>Pending Settlements (Swiggy + Zomato)</RowLabel><C><Calc>{money(c.fin.pending)}</Calc></C></tr>
                     <tr><RowLabel strong>Cash Shortage / Excess</RowLabel><C><Calc tone={c.shortage < 0 ? 'red' : undefined}>{report.pay.expected === '' ? '' : money(c.fin.shortage)}</Calc></C></tr>
                   </tbody>
                 </table>
+                <p className="mt-2 px-1 text-[11px] font-semibold text-gray-400">Total Amount = Business Net Sales + Opening Amount. Total Expenses = Total Amount − Total Collections.</p>
               </Card>
 
               <Card title="Verification checklist">
