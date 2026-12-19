@@ -28,7 +28,10 @@ export function StockView() {
   });
   return (
     <div className="space-y-3">
-      <Btn variant="dark" className="!h-16 w-full !text-[13px]" onClick={() => openSheet('scan')} disabled={!book.items.length}><ScanLine size={20} /> Scan item (QR)</Btn>
+      <div className="grid grid-cols-2 gap-3">
+        <Btn variant="dark" className="!h-16 !px-3" onClick={() => openSheet('scan', { mode: 'issue' })} disabled={!book.items.length}><ScanLine size={20} className="shrink-0" /> Scan to issue</Btn>
+        <Btn variant="dark" className="!h-16 !px-3" onClick={() => openSheet('scan', { mode: 'purchase' })} disabled={!book.items.length}><ScanLine size={20} className="shrink-0" /> Scan to purchase</Btn>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <Btn onClick={() => openSheet('issue', {}, true)} disabled={!book.items.length}>Issue stock</Btn>
         <Btn variant="soft" onClick={() => openSheet('purchase', {}, true)} disabled={!book.items.length}>Record purchase</Btn>

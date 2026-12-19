@@ -157,7 +157,7 @@ export function PurchaseSheet({ itemId, quick = false }) {
     await actions.addEntry({ kind: 'PURCHASE', itemId: id, qty: r6(q * ratio), rate: r6(r / ratio), supplier: sup, entQty: q, entUnit: unit, entRate: r, by: user });
     if (quick && remember) remember({ supplier: sup.trim() });
     notify(`Purchase saved: ${fq(q)} ${UNITS[unit].s} ${item.name}`);
-    if (next) openSheet('scan', { mode: 'purchase' }); else close();
+    if (next) openSheet('scan', { mode: 'purchase', after: id }); else close();
   });
   return (
     <Sheet title="Record purchase" onClose={close}>
@@ -205,7 +205,7 @@ export function IssueSheet({ itemId, quick = false }) {
     await actions.addEntry({ kind: 'ISSUE', itemId: id, qty: r6(q * ratio), dept, to: to.trim(), note: dept === 'Other' ? note : '', entQty: q, entUnit: unit, by: user });
     if (quick && remember) remember({ dept, to: to.trim(), note: dept === 'Other' ? note : '' });
     notify(`Issued ${fq(q)} ${UNITS[unit].s} ${item.name} to ${dept}`);
-    if (next) openSheet('scan', { mode: 'issue' }); else close();
+    if (next) openSheet('scan', { mode: 'issue', after: id }); else close();
   });
   return (
     <Sheet title="Issue stock" onClose={close}>

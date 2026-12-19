@@ -131,9 +131,11 @@ export function QrScanner({ onScan }) {
 // ── scan or search → issue / purchase ────────────────────────────────────────
 const MODES = [['issue', 'Issue', 'take out (−)'], ['purchase', 'Purchase', 'bring in (+)']];
 
-/** The quick-entry sheet: choose Issue or Purchase, then scan the item's QR or search it. */
-export function ScanSheet({ mode: initial }) {
+/** The quick-entry sheet: choose Issue or Purchase, then scan the item's QR or search it.
+ *  `after`: the item just saved with "Save & scan next"; its label, if still in front of the camera, is ignored for a moment. */
+export function ScanSheet({ mode: initial, after }) {
   const { book, close, openSheet, recall, remember } = useStore();
+  const [openedAt] = useState(() => Date.now());
   const [mode, setMode] = useState(() => initial || recall().mode || 'issue');
   const [q, setQ] = useState('');
   const [msg, setMsg] = useState('');
@@ -144,6 +146,7 @@ export function ScanSheet({ mode: initial }) {
   const go = (itemId) => { remember({ mode }); openSheet(mode, { itemId, quick: true }); };
   const onScan = (text) => {
     const id = scanToItemId(text);
+    if (id && id === after && Date.now() - openedAt < 2500) return;
     if (id && book.itemById[id]) {
       try { navigator.vibrate?.(60); } catch { /* not on every phone */ }
       go(id);
@@ -206,14 +209,15 @@ export function ScanSheet({ mode: initial }) {
 export function LabelsSheet({ itemIds }) {
   const { book, close, outlet, notify } = useStore();
   const [sel, setSel] = useState(() => new Set(itemIds?.length ? itemIds : book.items.map((i) => i.id)));
-  const [q, setQ] = useState(''), [copies, setCopies] = useState('1');
+  const [q, setQ] = useState(''), [copies, setCopies] = useState('1'), [start, setStart] = useState('1');
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const box = useRef(null);
   const base = useMemo(() => qrBase(), []);
   const words = matchWords(q);
   const chosen = book.items.filter((i) => sel.has(i.id));
   const n = Math.min(10, Math.max(1, parseInt(copies, 10) || 1));
-  const total = chosen.length * n, pages = Math.ceil(total / LABELS_PER_PAGE);
+  const skip = Math.min(LABELS_PER_PAGE, Math.max(1, parseInt(start, 10) || 1)) - 1;
+  const total = chosen.length * n, pages = Math.ceil((skip + total) / LABELS_PER_PAGE);
   const first = chosen[0];
   const toggle = (id) => setSel((s) => { const x = new Set(s); if (x.has(id)) x.delete(id); else x.add(id); return x; });
 
@@ -228,7 +232,7 @@ export function LabelsSheet({ itemIds }) {
         const qr = qrRects(svgs.get(it.id));
         for (let c = 0; c < n; c++) labels.push({ name: it.name, unit: UNITS[it.unit]?.s || it.unit, qr });
       });
-      const doc = await labelsPdf(labels, outlet?.name);
+      const doc = await labelsPdf(labels, outlet?.name, { skip });
       download(`qr-labels-${(outlet?.name || 'store').replace(/\W+/g, '-')}${chosen.length === 1 ? '-' + chosen[0].name.replace(/\W+/g, '-') : ''}.pdf`, doc.output('blob'));
       notify(`${total} label${total === 1 ? '' : 's'} downloaded`);
     } catch (e) {
@@ -240,7 +244,7 @@ export function LabelsSheet({ itemIds }) {
     <Sheet title="QR labels" onClose={close}>
       <p className="px-1 text-[12px] font-bold text-gray-400">
         Each item has its own QR code that never changes, even if the item is renamed. Stick the label on the shelf, bin or tin.
-        Scanning it (Stock → Scan item, or the phone camera) opens that item to issue or purchase.
+        Scanning it (Stock → Scan to issue / Scan to purchase, or the phone camera) opens that item.
       </p>
       {first && (
         <div className="mx-auto flex aspect-[63.5/38.1] w-full max-w-[320px] items-center gap-3 rounded-2xl border border-gray-200 bg-white p-3" aria-label="Label preview">
@@ -272,11 +276,16 @@ export function LabelsSheet({ itemIds }) {
           </label>
         ))}
       </div>
-      <Field label="Copies of each label">
-        <input type="number" inputMode="numeric" min="1" max="10" step="1" value={copies} onChange={(e) => setCopies(e.target.value)} className={inputCls} />
-      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Copies of each">
+          <input type="number" inputMode="numeric" min="1" max="10" step="1" value={copies} onChange={(e) => setCopies(e.target.value)} className={inputCls} />
+        </Field>
+        <Field label="Start at sticker no.">
+          <input type="number" inputMode="numeric" min="1" max={LABELS_PER_PAGE} step="1" value={start} onChange={(e) => setStart(e.target.value)} className={inputCls} />
+        </Field>
+      </div>
       <p className="px-1 text-[12px] font-bold text-gray-400">
-        {total ? `${total} label${total === 1 ? '' : 's'} on ${pages} A4 page${pages === 1 ? '' : 's'}` : 'No labels selected'} · fits 21-per-sheet sticker paper (63.5 × 38.1 mm), or print on plain paper and cut along the faint lines. Print at 100% / actual size.
+        {total ? `${total} label${total === 1 ? '' : 's'} on ${pages} A4 page${pages === 1 ? '' : 's'}${skip ? `, starting at sticker ${skip + 1} (stickers are numbered left to right, top to bottom)` : ''}` : 'No labels selected'} · fits 21-per-sheet sticker paper (63.5 × 38.1 mm); on a part-used sheet, set the first empty sticker. Or print on plain paper and cut along the faint lines. Print at 100% / actual size, not “fit to page”.
       </p>
       <ErrorText>{err}</ErrorText>
       <Btn className="w-full" disabled={busy || !chosen.length} onClick={make}>{busy ? 'Preparing…' : 'Download labels (PDF)'}</Btn>

@@ -98,7 +98,7 @@ describe('quick issue (after a scan)', () => {
     await flush();
     expect(ctx.actions.addEntry).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ISSUE', itemId: 'cmrice00001', qty: 4, dept: 'Chinese Kitchen', to: 'Ramesh', by: 'Tester' }));
     expect(ctx.remember).toHaveBeenCalledWith({ dept: 'Chinese Kitchen', to: 'Ramesh', note: '' });
-    expect(ctx.openSheet).toHaveBeenCalledWith('scan', { mode: 'issue' });
+    expect(ctx.openSheet).toHaveBeenCalledWith('scan', { mode: 'issue', after: 'cmrice00001' });
     expect(ctx.close).not.toHaveBeenCalled();
   });
 
@@ -166,8 +166,12 @@ describe('QR labels', () => {
     expect(screen.getByText(/of 3 selected/).textContent).toBe('1 of 3 selected');
     expect(screen.getByLabelText('Label preview').textContent).toMatch(/Mustard Oil/);
     expect(screen.getByText(/1 label on 1 A4 page/)).toBeTruthy();
+    type('Start at sticker no.', '21'); // the last sticker of a part-used sheet
+    expect(screen.getByText(/1 label on 1 A4 page, starting at sticker 21/)).toBeTruthy();
     press('All');
-    type('Copies of each label', '8');
+    type('Copies of each', '8');
+    expect(screen.getByText(/24 labels on 3 A4 pages/)).toBeTruthy(); // 20 skipped + 24
+    type('Start at sticker no.', '1');
     expect(screen.getByText(/24 labels on 2 A4 pages/)).toBeTruthy();
     press('None');
     expect(screen.getByRole('button', { name: 'Download labels (PDF)' }).disabled).toBe(true);

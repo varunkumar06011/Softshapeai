@@ -142,16 +142,19 @@ export function labelSlot(i) {
 
 /**
  * Builds the A4 label PDF. `labels` is the list to print, copies already repeated:
- * [{ name, unit, qr: { n, rects } }]. Returns the jsPDF document.
+ * [{ name, unit, qr: { n, rects } }]. `skip` leaves the first stickers of a part-used sheet empty.
+ * Returns the jsPDF document.
  */
-export async function labelsPdf(labels, outletName) {
+export async function labelsPdf(labels, outletName, { skip = 0 } = {}) {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
   doc.setProperties({ title: `${outletName || 'Store'} — QR labels` });
+  // ask the PDF viewer to print at actual size: "fit to page" shrinks the sheet and the labels miss the stickers
+  doc.viewerPreferences({ PrintScaling: 'None' });
   const textW = LABEL.w - 3 - QR_MM - 2 - 2.5, textH = LABEL.h - 6;
   const texts = new Map(); // one drawing per item, reused for its copies
-  labels.forEach((lb, i) => {
-    const { page, x, y } = labelSlot(i);
+  labels.forEach((lb, j) => {
+    const i = j + skip, { page, x, y } = labelSlot(i);
     if (page > 0 && i % LABELS_PER_PAGE === 0) doc.addPage();
     doc.setDrawColor(225);
     doc.setLineWidth(0.1);
