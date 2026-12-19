@@ -113,3 +113,50 @@ describe('store engine', () => {
     expect(addDays('2026-11-01', -1)).toBe('2026-10-31');
   });
 });
+
+describe('purchase and issue registers', () => {
+  const RICE = { id: 'r', name: 'Rice', unit: 'kg' }, OIL = { id: 'o', name: 'Mustard Oil', unit: 'litre' };
+  const mk = () => {
+    seq = 0;
+    const entries = [
+      e('r', 'OPENING', 10, '2026-11-01', { rate: 50 }),
+      e('o', 'OPENING', 5, '2026-11-01', { rate: 180 }),
+      e('r', 'PURCHASE', 20, '2026-11-04', { rate: 56, supplier: 'Raju Traders' }),
+      e('o', 'PURCHASE', 10, '2026-11-04', { rate: 190, by: 'Lakshmi' }),
+      e('o', 'PURCHASE', 3, '2026-11-04', { rate: 999 }), // a typing mistake, corrected below
+      e('r', 'ISSUE', -6, '2026-11-04', { dept: 'Indian Kitchen', to: 'Ramesh' }),
+      e('o', 'ISSUE', -2, '2026-11-04', { dept: 'Other', note: 'staff meal', to: 'Suresh' }),
+      e('r', 'PURCHASE', 5, '2026-11-05', { rate: 58 }),
+    ];
+    entries.push(e('o', 'REVERSAL', -3, '2026-11-04', { reverses: entries[4].id, reason: 'typo' }));
+    return createBook({ items: [RICE, OIL], depts: DEPTS, entries });
+  };
+
+  it('lists every purchase of the day with its amount, leaves out corrected ones, and totals them', () => {
+    const P = mk().tPurchases('2026-11-04', '2026-11-04');
+    expect(P.head).toEqual(['Item', 'Unit', 'Date', 'Time', 'Quantity', 'Rate (Rs)', 'Amount (Rs)', 'Supplier', 'Entered by']);
+    expect(P.body.map((r) => [r[0], r[1], r[4], r[5], r[6], r[7], r[8]])).toEqual([
+      ['Rice', 'KG', 20, 56, 1120, 'Raju Traders', 't'],
+      ['Mustard Oil', 'L', 10, 190, 1900, '', 'Lakshmi'],
+    ]);
+    expect(P.total).toBe(3020);
+    expect(P.foot[6]).toBe(3020);
+    // a week picks up the next day's purchase too, and matches the stock report's purchased value
+    const b = mk(), W = b.tPurchases('2026-11-02', '2026-11-08');
+    expect(W.body).toHaveLength(3);
+    expect(W.total).toBeCloseTo(b.buildReports('2026-11-02', '2026-11-08').tot.pVal, 6);
+  });
+
+  it('lists every issue with department, person and value at average cost', () => {
+    const I = mk().tIssues('2026-11-04', '2026-11-04');
+    expect(I.body.map((r) => [r[0], r[4], r[5], r[6]])).toEqual([
+      ['Rice', 6, 'Indian Kitchen', 'Ramesh'],
+      ['Mustard Oil', 2, 'Other (staff meal)', 'Suresh'],
+    ]);
+    const riceAvg = (500 + 1120) / 30, oilAvg = (900 + 1900 + 2997) / 18; // the oil typo is still in stock when the issue happens
+    expect(I.body[0][7]).toBeCloseTo(6 * riceAvg, 4);
+    expect(I.body[1][7]).toBeCloseTo(2 * oilAvg, 4);
+    expect(I.total).toBeCloseTo(6 * riceAvg + 2 * oilAvg, 4);
+    expect(mk().tIssues('2026-11-05', '2026-11-05').body).toHaveLength(0);
+  });
+});

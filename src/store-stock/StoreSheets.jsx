@@ -1,5 +1,6 @@
 // StoreSheets.jsx — the bottom-sheet forms of the Store Stock portal.
 import { useMemo, useState } from 'react';
+import { QrCode } from 'lucide-react';
 import { useStore } from './storeContext';
 import { Sheet, Field, Btn, ErrorText, Kv, inputCls, TableWrap, thCls, tdCls } from './ui';
 import {
@@ -57,6 +58,14 @@ function UnitPicker({ value, onChange, only }) {
     </select>
   );
 }
+/** The item at the top of a quick entry (after a scan or a search): fixed, so a stray tap cannot change it. */
+const QuickItem = ({ item, stock }) => (
+  <div className="rounded-2xl bg-gray-50 p-3.5">
+    <p className="text-[10px] font-black uppercase tracking-[0.15em] text-gray-400">Item</p>
+    <p className="text-lg font-black leading-tight text-gray-900">{item.name}</p>
+    {stock && <p className="mt-0.5 text-[12px] font-bold text-gray-500">In stock: {stock}</p>}
+  </div>
+);
 const UnitSelect = ({ item, value, onChange }) => (
   <Field label="Unit">
     <select value={value} onChange={(e) => onChange(e.target.value)} className={inputCls}>
@@ -89,20 +98,20 @@ export function NameSheet({ then }) {
 
 // ── add item ─────────────────────────────────────────────────────────────────
 export function AddItemSheet() {
-  const { book, close, user, actions, notify } = useStore();
+  const { book, close, user, actions, notify, openSheet } = useStore();
   const [name, setName] = useState(''), [unit, setUnit] = useState('kg'), [open, setOpen] = useState(''), [rate, setRate] = useState('');
   const { busy, err, setErr, run } = useSubmit();
   const q = num(open), r = num(rate);
-  const save = () => run(async () => {
+  const save = (withLabel) => run(async () => {
     const n = name.trim().replace(/\s+/g, ' ');
     if (!n) throw new Error('Enter the item name.');
     if (book.items.some((i) => i.name.toLowerCase() === n.toLowerCase())) throw new Error('This item already exists.');
     const oq = isNaN(q) ? 0 : q, or = isNaN(r) ? 0 : r;
     if (oq < 0 || or < 0) throw new Error('Stock and rate cannot be negative.');
     if (oq > 0 && !(or > 0)) throw new Error(`Enter the rate per ${UNITS[unit].s} for the opening stock.`);
-    await actions.addItem({ name: n, unit, openingQty: oq, openingRate: or, by: user });
-    close();
+    const added = await actions.addItem({ name: n, unit, openingQty: oq, openingRate: or, by: user });
     notify(`${n} added`);
+    if (withLabel && added?.id) openSheet('labels', { itemIds: [added.id] }); else close();
   });
   return (
     <Sheet title="Add item" onClose={close}>
@@ -118,17 +127,21 @@ export function AddItemSheet() {
         {q > 0 && r > 0 ? `Opening value: ${fm(q * r)}` : 'Enter the name once. Opening stock is entered only now; after this the book carries it forward every day.'}
       </p>
       <ErrorText>{err}</ErrorText>
-      <Btn className="w-full" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save item'}</Btn>
+      <Btn className="w-full" disabled={busy} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save item'}</Btn>
+      <Btn variant="soft" className="w-full" disabled={busy} onClick={() => save(true)}>Save and make QR label</Btn>
     </Sheet>
   );
 }
 
 // ── purchase ─────────────────────────────────────────────────────────────────
-export function PurchaseSheet({ itemId }) {
-  const { book, close, user, actions, notify } = useStore();
+/** `quick`: opened from Scan item (scan or search). The item is fixed, the quantity box has the focus,
+ *  the supplier from the previous quick purchase is filled in, and "Save & scan next" goes back to the scanner. */
+export function PurchaseSheet({ itemId, quick = false }) {
+  const { book, close, user, actions, notify, openSheet, recall, remember } = useStore();
   const [id, setId] = useState(itemId || book.items[0]?.id);
   const item = book.itemById[id];
-  const [unit, setUnit] = useState(item.unit), [qty, setQty] = useState(''), [rate, setRate] = useState(''), [sup, setSup] = useState('');
+  const [unit, setUnit] = useState(item.unit), [qty, setQty] = useState(''), [rate, setRate] = useState('');
+  const [sup, setSup] = useState(() => (quick && recall ? recall().supplier || '' : ''));
   const { busy, err, setErr, run } = useSubmit();
   const ratio = unitRatio(unit, item.unit), q = num(qty), r = num(rate), pi = book.priceInfo(id);
   const changeItem = (v) => { setId(v); setUnit(book.itemById[v].unit); setErr(''); };
@@ -137,51 +150,66 @@ export function PurchaseSheet({ itemId }) {
     cmp = `Last rate ${fr(pi.cur.rate * ratio)}/${UNITS[unit].s} on ${fd(pi.cur.date)}`;
     if (r > 0) { const ch = pctChange(r / ratio, pi.cur.rate); if (ch != null) cmp += ` · this rate is ${fp(ch)}`; }
   }
-  const save = () => run(async () => {
+  const lastRate = pi.cur ? r6(pi.cur.rate * ratio) : null;
+  const save = (next) => run(async () => {
     if (!(q > 0)) throw new Error('Enter the quantity.');
     if (!(r > 0)) throw new Error('Enter the purchase rate.');
     await actions.addEntry({ kind: 'PURCHASE', itemId: id, qty: r6(q * ratio), rate: r6(r / ratio), supplier: sup, entQty: q, entUnit: unit, entRate: r, by: user });
-    close();
+    if (quick && remember) remember({ supplier: sup.trim() });
     notify(`Purchase saved: ${fq(q)} ${UNITS[unit].s} ${item.name}`);
+    if (next) openSheet('scan', { mode: 'purchase' }); else close();
   });
   return (
     <Sheet title="Record purchase" onClose={close}>
-      <ItemSelect book={book} value={id} onChange={changeItem} />
+      {quick ? <QuickItem item={item} stock={`${fq(book.bal(id).q)} ${unitSym(item)}`} /> : <ItemSelect book={book} value={id} onChange={changeItem} />}
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Quantity"><input type="number" inputMode="decimal" min="0" step="any" value={qty} onChange={(e) => setQty(e.target.value)} className={inputCls} placeholder="0" /></Field>
+        <Field label="Quantity"><input autoFocus={quick} type="number" inputMode="decimal" min="0" step="any" value={qty} onChange={(e) => { setQty(e.target.value); setErr(''); }} className={inputCls} placeholder="0" /></Field>
         <UnitSelect item={item} value={unit} onChange={setUnit} />
       </div>
-      <Field label={`Rate per ${UNITS[unit].s} (₹)`}><input type="number" inputMode="decimal" min="0" step="any" value={rate} onChange={(e) => setRate(e.target.value)} className={inputCls} placeholder="0" /></Field>
+      <Field label={`Rate per ${UNITS[unit].s} (₹)`}><input type="number" inputMode="decimal" min="0" step="any" value={rate} onChange={(e) => { setRate(e.target.value); setErr(''); }} className={inputCls} placeholder="0" /></Field>
+      {lastRate > 0 && rate === '' && (
+        <button type="button" onClick={() => setRate(String(lastRate))}
+          className="rounded-full border-2 border-gray-100 bg-white px-3.5 py-1.5 text-[12px] font-black text-gray-700 transition-all hover:border-[#E53935] active:scale-95">
+          Use last rate {fr(lastRate)}/{UNITS[unit].s}
+        </button>
+      )}
       {cmp && <p className="px-1 text-[12px] font-bold text-gray-400">{cmp}</p>}
       <Field label="Supplier (optional)"><input value={sup} onChange={(e) => setSup(e.target.value)} className={inputCls} autoComplete="off" /></Field>
       {q > 0 && r > 0 && <p className="px-1 text-[13px] font-black text-gray-700">Total cost: {fm(q * r)}</p>}
       <ErrorText>{err}</ErrorText>
-      <Btn className="w-full" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save purchase'}</Btn>
+      <Btn className="w-full" disabled={busy} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save purchase'}</Btn>
+      {quick && <Btn variant="soft" className="w-full" disabled={busy} onClick={() => save(true)}>Save &amp; scan next</Btn>}
     </Sheet>
   );
 }
 
 // ── issue / outward ──────────────────────────────────────────────────────────
-export function IssueSheet({ itemId }) {
-  const { book, close, user, actions, notify, depts, people } = useStore();
+/** `quick`: opened from Scan item (scan or search). The item is fixed, and the department and person from the
+ *  previous quick issue are filled in (one supervisor usually issues several items to one kitchen in a row). */
+export function IssueSheet({ itemId, quick = false }) {
+  const { book, close, user, actions, notify, depts, people, openSheet, recall, remember } = useStore();
   const [id, setId] = useState(itemId || book.items[0]?.id);
   const item = book.itemById[id];
-  const [unit, setUnit] = useState(item.unit), [qty, setQty] = useState(''), [dept, setDept] = useState(null), [note, setNote] = useState(''), [to, setTo] = useState('');
+  const mem = quick && recall ? recall() : {};
+  const [unit, setUnit] = useState(item.unit), [qty, setQty] = useState('');
+  const [dept, setDept] = useState(() => (mem.dept && depts.includes(mem.dept) ? mem.dept : null));
+  const [note, setNote] = useState(() => mem.note || ''), [to, setTo] = useState(() => mem.to || '');
   const { busy, err, setErr, run } = useSubmit();
   const ratio = unitRatio(unit, item.unit), q = num(qty), bl = book.bal(id), avg = bl.q > 0 ? bl.v / bl.q : 0;
   const changeItem = (v) => { setId(v); setUnit(book.itemById[v].unit); setErr(''); };
-  const save = () => run(async () => {
+  const save = (next) => run(async () => {
     if (!(q > 0)) throw new Error('Enter the quantity.');
     if (!dept) throw new Error('Choose the department.');
     if (!to.trim()) throw new Error('Enter who received it.');
     if (q * ratio > bl.q + 1e-9) throw new Error(`Only ${fq(bl.q)} ${unitSym(item)} available. You are trying to issue ${fq(q * ratio)} ${unitSym(item)}.`);
     await actions.addEntry({ kind: 'ISSUE', itemId: id, qty: r6(q * ratio), dept, to: to.trim(), note: dept === 'Other' ? note : '', entQty: q, entUnit: unit, by: user });
-    close();
+    if (quick && remember) remember({ dept, to: to.trim(), note: dept === 'Other' ? note : '' });
     notify(`Issued ${fq(q)} ${UNITS[unit].s} ${item.name} to ${dept}`);
+    if (next) openSheet('scan', { mode: 'issue' }); else close();
   });
   return (
     <Sheet title="Issue stock" onClose={close}>
-      <ItemSelect book={book} value={id} onChange={changeItem} />
+      {quick ? <QuickItem item={item} /> : <ItemSelect book={book} value={id} onChange={changeItem} />}
       <p className="px-1 text-[12px] font-bold text-gray-400">Available: {fq(bl.q)} {unitSym(item)}{bl.q > 0 ? ` · average cost ${fr(avg)}/${unitSym(item)}` : ''}</p>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Quantity"><input autoFocus type="number" inputMode="decimal" min="0" step="any" value={qty} onChange={(e) => { setQty(e.target.value); setErr(''); }} className={inputCls} placeholder="0" /></Field>
@@ -203,7 +231,8 @@ export function IssueSheet({ itemId }) {
       </Field>
       {q > 0 && <p className="px-1 text-[13px] font-black text-gray-700">Value of this issue: {fm(q * ratio * avg)}</p>}
       <ErrorText>{err}</ErrorText>
-      <Btn className="w-full" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save issue'}</Btn>
+      <Btn className="w-full" disabled={busy} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save issue'}</Btn>
+      {quick && <Btn variant="soft" className="w-full" disabled={busy} onClick={() => save(true)}>Save &amp; scan next</Btn>}
     </Sheet>
   );
 }
@@ -473,6 +502,7 @@ export function ItemSheet({ itemId }) {
         <Btn variant="soft" className="!px-2" onClick={() => openSheet('adjust', { itemId })}>Count / adjust</Btn>
         <Btn variant="soft" className="!px-2" onClick={() => openSheet('editItem', { itemId })}>Edit item</Btn>
       </div>
+      <Btn variant="soft" className="w-full" onClick={() => openSheet('labels', { itemIds: [itemId] })}><QrCode size={16} /> QR label</Btn>
       {pi.cur && (
         <>
           <p className="pt-2 text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">Purchase price</p>

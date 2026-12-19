@@ -6,8 +6,10 @@
 //   - add an item once (unit, opening stock, rate); edit it (name, unit, opening) any time
 //   - record purchases (qty + rate, price history is kept); edit any entry from Activity
 //   - issue stock to Indian / Chinese / Tandoori / Other kitchens
+//   - scan an item's QR label (or search the item) to issue or buy it; print QR labels (storeQr.js)
+//     /store?item=<id> (what a label's QR opens in the phone camera) opens that item
 //   - closing stock carries forward automatically (opening = previous closing)
-//   - daily / weekly / monthly reports, downloadable as Excel and PDF
+//   - daily / weekly / monthly reports, downloadable as Excel and PDF, with a purchase / issue register
 // Data lives in the store_* tables via /api/store-stock/:code/*.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -17,6 +19,7 @@ import { storeApi } from './storeApi';
 import { createBook, fd, istToday } from './storeEngine';
 import { StoreCtx } from './storeContext';
 import { NameSheet, AddItemSheet, EditItemSheet, EditEntrySheet, PurchaseSheet, IssueSheet, AdjustSheet, ReverseSheet, ItemSheet } from './StoreSheets';
+import { ScanSheet, LabelsSheet } from './StoreScan';
 import { StockView, ActivityView, ReportsView, SettingsView } from './StoreViews';
 import { Btn, ErrorText, inputCls, Label } from './ui';
 
@@ -82,6 +85,12 @@ export default function StoreStockPortal() {
   const [filter, setFilter] = useState({ type: 'ALL', item: '' });
   const codeRef = useRef(code);
   const toastTimer = useRef(null);
+  // a label scanned with the phone camera opens /store?item=<id>: open that item once the book is loaded
+  const [pendingItem, setPendingItem] = useState(() => { try { return new URLSearchParams(window.location.search).get('item') || ''; } catch { return ''; } });
+  // what the last quick (scan) entry used: Issue or Purchase, department, person, supplier. This visit only.
+  const quickMemo = useRef({});
+  const recall = useCallback(() => quickMemo.current, []);
+  const remember = useCallback((patch) => { quickMemo.current = { ...quickMemo.current, ...patch }; }, []);
   useEffect(() => { codeRef.current = code; }, [code]);
 
   const setUser = useCallback((n) => { setUserState(n); write(LS_USER, n); }, []);
@@ -138,6 +147,7 @@ export default function StoreStockPortal() {
     addItem: async (body) => {
       const r = await storeApi.addItem(codeRef.current, body);
       setData((d) => ({ ...d, items: [...d.items, r.item], entries: r.entry ? [...d.entries, r.entry] : d.entries }));
+      return r.item;
     },
     // name / unit / opening stock: the server answers with the item and all of its entries (a unit change rewrites them)
     editItem: async (id, body) => {
@@ -181,11 +191,23 @@ export default function StoreStockPortal() {
   }, []);
   const openActivity = useCallback((itemId) => { setFilter({ type: 'ALL', item: itemId || '' }); setTab('activity'); }, []);
 
+  // the item a scanned label link points at (see pendingItem): show it, then take ?item= out of the address
+  useEffect(() => {
+    if (!book || !pendingItem) return undefined;
+    const t = setTimeout(() => {
+      setPendingItem('');
+      navigate(window.location.pathname, { replace: true });
+      if (book.itemById[pendingItem]) { setTab('stock'); setSheet({ type: 'item', props: { itemId: pendingItem } }); }
+      else notify('This QR label is not for an item in this store. It may be from another outlet, or the item was deleted.', 'error');
+    }, 0);
+    return () => clearTimeout(t);
+  }, [book, pendingItem, navigate, notify]);
+
   if (!data) {
     return <CodeScreen initial={code} busy={opening} error={openErr} onOpen={(c) => { setCode(c); load(c); }} />;
   }
 
-  const ctx = { code, outlet: data.outlet, book, today, user, setUser, depts, people, usedDepts, audit: data.audit, actions, notify, close, openSheet, openActivity, leave };
+  const ctx = { code, outlet: data.outlet, book, today, user, setUser, depts, people, usedDepts, audit: data.audit, actions, notify, close, openSheet, openActivity, leave, recall, remember };
   const S = sheet && {
     name: <NameSheet {...sheet.props} />,
     addItem: <AddItemSheet />,
@@ -196,6 +218,8 @@ export default function StoreStockPortal() {
     adjust: <AdjustSheet {...sheet.props} />,
     reverse: <ReverseSheet {...sheet.props} />,
     item: <ItemSheet {...sheet.props} />,
+    scan: <ScanSheet {...sheet.props} />,
+    labels: <LabelsSheet {...sheet.props} />,
   }[sheet.type];
 
   return (
@@ -236,7 +260,7 @@ export default function StoreStockPortal() {
 
         {S}
         {toast && (
-          <div role="status" className={`fixed bottom-24 left-1/2 z-[10000] max-w-[90vw] -translate-x-1/2 rounded-2xl px-5 py-3 text-center text-sm font-bold text-white shadow-xl ${toast.kind === 'error' ? 'bg-[#B71C1C]' : 'bg-gray-900'}`}>{toast.msg}</div>
+          <div role="status" className={`pointer-events-none fixed bottom-24 left-1/2 z-[10000] max-w-[90vw] -translate-x-1/2 rounded-2xl px-5 py-3 text-center text-sm font-bold text-white shadow-xl ${toast.kind === 'error' ? 'bg-[#B71C1C]' : 'bg-gray-900'}`}>{toast.msg}</div>
         )}
       </div>
     </StoreCtx.Provider>

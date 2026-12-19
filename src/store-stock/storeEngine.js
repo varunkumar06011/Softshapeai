@@ -234,9 +234,40 @@ export function createBook({ items = [], entries = [], depts = [] }) {
     return { head: ['Date', 'Time', 'Item', 'Unit', 'Type', 'Quantity (+in / -out)', 'Rate (Rs)', 'Department', 'Received by', 'Supplier', 'Reason / note', 'Approved by', 'Entered by'], body, foot: null };
   }
 
+  // ── day registers: every purchase / issue of the period, in the order entered ──
+  // Entries that were later corrected are left out (the correction cancels them).
+  const clock = (ts) => new Date(ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+  const live = (type, from, to) => entries.filter((e) => e.type === type && e.date >= from && e.date <= to && !reversed[e.id] && itemById[e.itemId]);
+  /** Purchase register: item, when, how much, rate, amount, supplier. */
+  function tPurchases(from, to) {
+    let total = 0;
+    const body = live('PURCHASE', from, to).map((e) => {
+      const it = itemById[e.itemId], amount = r6(e.qty * (e.rate || 0));
+      total += amount;
+      return [it.name, sym(it), e.date, clock(e.ts), r6(e.qty), r6(e.rate || 0), amount, e.supplier || '', e.by || ''];
+    });
+    return {
+      head: ['Item', 'Unit', 'Date', 'Time', 'Quantity', 'Rate (Rs)', 'Amount (Rs)', 'Supplier', 'Entered by'],
+      body, foot: ['Total purchases', '', '', '', '', '', r6(total), '', ''], total: r6(total),
+    };
+  }
+  /** Issue register: item, when, how much, department, received by, value at average cost. */
+  function tIssues(from, to) {
+    let total = 0;
+    const body = live('ISSUE', from, to).map((e) => {
+      const it = itemById[e.itemId], row = R(e.itemId).find((r) => r.e.id === e.id), value = r6(row ? -row.cost : 0);
+      total += value;
+      return [it.name, sym(it), e.date, clock(e.ts), r6(-e.qty), e.dept === 'Other' && e.note ? `Other (${e.note})` : e.dept || '', e.to || '', value, e.by || ''];
+    });
+    return {
+      head: ['Item', 'Unit', 'Date', 'Time', 'Quantity', 'Department', 'Received by', 'Value (Rs)', 'Entered by'],
+      body, foot: ['Total issued', '', '', '', '', '', '', r6(total), ''], total: r6(total),
+    };
+  }
+
   return {
     items: sortedItems, itemById, entries, byId, reversed, depts,
     R, bal, pricePoints, priceInfo, period, buildReports,
-    tStock, tPrice, tCons, tDeptValue, tHistory, tLedger,
+    tStock, tPrice, tCons, tDeptValue, tHistory, tLedger, tPurchases, tIssues,
   };
 }

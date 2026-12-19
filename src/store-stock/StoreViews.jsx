@@ -1,6 +1,6 @@
 // StoreViews.jsx — the four screens: Stock, Activity, Reports, Settings.
 import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pencil, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Plus, QrCode, ScanLine } from 'lucide-react';
 import { useStore } from './storeContext';
 import { Btn, Pill, Seg, TableWrap, thCls, tdCls, inputCls, Field } from './ui';
 import {
@@ -28,11 +28,15 @@ export function StockView() {
   });
   return (
     <div className="space-y-3">
+      <Btn variant="dark" className="!h-16 w-full !text-[13px]" onClick={() => openSheet('scan')} disabled={!book.items.length}><ScanLine size={20} /> Scan item (QR)</Btn>
       <div className="grid grid-cols-2 gap-3">
         <Btn onClick={() => openSheet('issue', {}, true)} disabled={!book.items.length}>Issue stock</Btn>
         <Btn variant="soft" onClick={() => openSheet('purchase', {}, true)} disabled={!book.items.length}>Record purchase</Btn>
       </div>
-      <Btn variant="soft" className="w-full" onClick={() => openSheet('addItem', {}, true)}><Plus size={16} /> Add new item</Btn>
+      <div className="grid grid-cols-2 gap-3">
+        <Btn variant="soft" className="!px-2" onClick={() => openSheet('addItem', {}, true)}><Plus size={16} /> New item</Btn>
+        <Btn variant="soft" className="!px-2" onClick={() => openSheet('labels')} disabled={!book.items.length}><QrCode size={16} /> QR labels</Btn>
+      </div>
       {book.items.length > 0 && (
         <>
           <p className="px-1 text-[13px] font-bold text-gray-500">
@@ -72,7 +76,7 @@ export function StockView() {
         </div>
       ) : (
         <div className="rounded-[28px] border-2 border-dashed border-gray-200 p-8 text-center text-sm font-bold text-gray-400">
-          {book.items.length ? `No item matches “${q.trim()}”.` : 'No items yet. Tap “Add new item”, enter the name once with its opening stock and rate. Closing stock then carries forward by itself each day.'}
+          {book.items.length ? `No item matches “${q.trim()}”.` : 'No items yet. Tap “New item”, enter the name once with its opening stock and rate. Closing stock then carries forward by itself each day. Then print QR labels for the shelves.'}
         </div>
       )}
     </div>
@@ -181,7 +185,7 @@ export function ReportsView() {
   };
   const doExport = async (kind) => {
     setBusy(kind);
-    try { await (kind === 'xlsx' ? exportExcel : exportPdf)(book, rg.from, rg.to, outlet.name); notify(kind === 'xlsx' ? 'Excel downloaded' : 'PDF downloaded'); }
+    try { await (kind === 'xlsx' ? exportExcel : exportPdf)(book, rg.from, rg.to, outlet.name, { registers: view === 3 }); notify(kind === 'xlsx' ? 'Excel downloaded' : 'PDF downloaded'); }
     catch (e) { notify(e.message || 'Export failed', 'error'); } finally { setBusy(''); }
   };
 
@@ -193,7 +197,7 @@ export function ReportsView() {
         <p className="text-center text-sm font-black text-gray-900">{rg.label}</p>
         <Btn variant="soft" className="!h-12 !px-0" aria-label="Next" disabled={rg.to >= today} onClick={() => step(1)}><ChevronRight size={18} /></Btn>
       </div>
-      <div className="mt-3"><Seg value={view} onChange={setView} options={[[1, '1 · Stock movement'], [2, '2 · Price & consumption']]} /></div>
+      <div className="mt-3"><Seg value={view} onChange={setView} options={[[1, '1 · Stock movement'], [2, '2 · Price & consumption'], [3, '3 · Purchases & issues']]} /></div>
       <div className="mt-3 grid grid-cols-2 gap-3">
         <Btn variant="soft" disabled={!!busy || !book.items.length} onClick={() => doExport('xlsx')}>{busy === 'xlsx' ? 'Preparing…' : 'Download Excel'}</Btn>
         <Btn variant="soft" disabled={!!busy || !book.items.length} onClick={() => doExport('pdf')}>{busy === 'pdf' ? 'Preparing…' : 'Download PDF'}</Btn>
@@ -201,6 +205,40 @@ export function ReportsView() {
     </>
   );
   if (!book.items.length) return <div>{head}<div className="mt-4 rounded-[28px] border-2 border-dashed border-gray-200 p-8 text-center text-sm font-bold text-gray-400">Add items and record some movements to see reports.</div></div>;
+
+  if (view === 3) {
+    const P = book.tPurchases(rg.from, rg.to), I = book.tIssues(rg.from, rg.to);
+    // on screen: what matters first (quantity, money) right after the item; the date only when the period has several days
+    const oneDay = rg.from === rg.to;
+    const pick = (t, cols) => {
+      const c = cols.filter((i) => !(oneDay && i === 2));
+      const row = (r) => c.map((i) => (i === 2 && r[i] ? fd(r[i]) : r[i]));
+      return { head: c.map((i) => t.head[i]), body: t.body.map(row), foot: c.map((i) => t.foot[i]) };
+    };
+    const Ps = pick(P, [0, 1, 4, 5, 6, 2, 3, 7, 8]), Is = pick(I, [0, 1, 4, 7, 5, 6, 2, 3, 8]);
+    return (
+      <div>
+        {head}
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <div className={`${card} p-4`}>
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">Purchases</p>
+            <p className="mt-1 font-mono text-[22px] leading-tight text-green-700">{fm(P.total)}</p>
+            <p className="text-[12px] font-bold text-gray-400">{P.body.length} {P.body.length === 1 ? 'entry' : 'entries'}</p>
+          </div>
+          <div className={`${card} p-4`}>
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">Issued (value)</p>
+            <p className="mt-1 font-mono text-[22px] leading-tight text-[#B71C1C]">{fm(I.total)}</p>
+            <p className="text-[12px] font-bold text-gray-400">{I.body.length} {I.body.length === 1 ? 'entry' : 'entries'}</p>
+          </div>
+        </div>
+        <H>Purchases · {rg.label}</H>
+        {P.body.length ? <DataTable t={Ps} /> : <p className="px-1 text-[12px] font-bold text-gray-400">No purchases in this period.</p>}
+        <H>Issues · {rg.label}</H>
+        {I.body.length ? <DataTable t={Is} /> : <p className="px-1 text-[12px] font-bold text-gray-400">No issues in this period.</p>}
+        <p className="mt-4 px-1 text-[12px] font-bold text-gray-400">Every purchase and issue in the order it was entered. Entries that were later corrected are left out. Issue value is at weighted-average cost.</p>
+      </div>
+    );
+  }
 
   if (view === 1) {
     const t = book.tStock(Rp), adj = [];
